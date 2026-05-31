@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Orchestrator Pipeline Trace Viewer</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0d1117; color: #c9d1d9; min-height: 100vh; padding: 24px; }
+.container { max-width: 1100px; margin: 0 auto; }
+h1 { font-size: 1.6rem; color: #58a6ff; margin-bottom: 8px; }
+.subtitle { color: #8b949e; font-size: 0.9rem; margin-bottom: 24px; }
+
+/* Summary Cards */
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 32px; }
+.card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; text-align: center; }
+.card .value { font-size: 1.8rem; font-weight: 700; color: #f0f6fc; }
+.card .label { font-size: 0.75rem; color: #8b949e; margin-top: 4px; text-transform: uppercase; }
+.card.success .value { color: #3fb950; }
+.card.fail .value { color: #f85149; }
+.card.duration .value { color: #d2a8ff; }
+
+/* Timeline */
+.timeline { position: relative; padding-left: 32px; }
+.timeline::before { content: ''; position: absolute; left: 12px; top: 0; bottom: 0; width: 2px; background: #30363d; }
+.step { position: relative; margin-bottom: 20px; background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px 20px; transition: border-color 0.2s; }
+.step:hover { border-color: #58a6ff; }
+.step::before { content: ''; position: absolute; left: -26px; top: 20px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid #30363d; background: #0d1117; }
+.step.success::before { background: #3fb950; border-color: #3fb950; }
+.step.failed::before { background: #f85149; border-color: #f85149; }
+.step-header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.step-num { font-size: 0.7rem; background: #30363d; color: #8b949e; padding: 2px 8px; border-radius: 10px; }
+.step-role { font-size: 0.8rem; font-weight: 600; padding: 2px 10px; border-radius: 4px; }
+.step-role.planner { background: #1f3a5f; color: #79c0ff; }
+.step-role.retriever { background: #1a3a2a; color: #7ee787; }
+.step-role.executor { background: #3d2b00; color: #d29922; }
+.step-role.validator { background: #3d1a1a; color: #f85149; }
+.step-action { font-size: 0.9rem; color: #c9d1d9; flex: 1; }
+.step-duration { font-size: 0.8rem; color: #8b949e; white-space: nowrap; }
+.step-output { font-size: 0.8rem; color: #8b949e; margin-top: 8px; padding-top: 8px; border-top: 1px solid #21262d; word-break: break-all; }
+.step-bar { margin-top: 8px; height: 4px; background: #21262d; border-radius: 2px; overflow: hidden; }
+.step-bar-fill { height: 100%; border-radius: 2px; background: linear-gradient(90deg, #58a6ff, #d2a8ff); }
+.step.failed .step-bar-fill { background: linear-gradient(90deg, #f85149, #da3633); }
+
+/* Upload */
+.upload-zone { border: 2px dashed #30363d; border-radius: 12px; padding: 40px; text-align: center; margin-bottom: 32px; cursor: pointer; transition: border-color 0.2s; }
+.upload-zone:hover { border-color: #58a6ff; }
+.upload-zone input { display: none; }
+.upload-zone p { color: #8b949e; }
+.upload-zone .icon { font-size: 2rem; margin-bottom: 8px; }
+
+/* Gantt */
+.gantt { margin-top: 32px; }
+.gantt h2 { font-size: 1.1rem; color: #f0f6fc; margin-bottom: 16px; }
+.gantt-row { display: flex; align-items: center; margin-bottom: 6px; }
+.gantt-label { width: 90px; font-size: 0.7rem; color: #8b949e; text-align: right; padding-right: 12px; }
+.gantt-track { flex: 1; height: 20px; background: #21262d; border-radius: 4px; position: relative; overflow: hidden; }
+.gantt-bar { position: absolute; height: 100%; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 0.65rem; color: #fff; font-weight: 500; }
+.gantt-bar.planner { background: #1f6feb; }
+.gantt-bar.retriever { background: #238636; }
+.gantt-bar.executor { background: #9e6a03; }
+.gantt-bar.validator { background: #da3633; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Orchestrator Pipeline Trace Viewer</h1>
+  <p class="subtitle">Multi-Agent Pipeline 执行可视化 · 支持拖拽上传 trace JSON</p>
+
+  <div class="upload-zone" id="dropZone">
+    <div class="icon">📂</div>
+    <p>拖拽 trace JSON 文件到此处，或点击上传</p>
+    <input type="file" id="fileInput" accept=".json">
+  </div>
+
+  <div id="dashboard" style="display:none;">
+    <div class="summary" id="summary"></div>
+    <div class="gantt" id="gantt"></div>
+    <h2 style="margin: 32px 0 16px; font-size: 1.1rem; color: #f0f6fc;">执行时间线</h2>
+    <div class="timeline" id="timeline"></div>
+  </div>
+</div>
+
+<script>
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.style.borderColor = '#58a6ff'; });
+dropZone.addEventListener('dragleave', () => { dropZone.style.borderColor = '#30363d'; });
+dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.style.borderColor = '#30363d'; handleFile(e.dataTransfer.files[0]); });
+fileInput.addEventListener('change', e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
+
+// Auto-load trace.json from same directory
+window.addEventListener('DOMContentLoaded', () => {
+  fetch('trace.json')
+    .then(r => r.json())
+    .then(render)
+    .catch(() => {
+      // fallback: try URL param
+      const params = new URLSearchParams(window.location.search);
+      const dataUrl = params.get('data');
+      if (dataUrl) fetch(dataUrl).then(r => r.json()).then(render);
+    });
+});
+
+function handleFile(file) {
+  const reader = new FileReader();
+  reader.onload = e => { try { render(JSON.parse(e.target.result)); } catch(err) { alert('JSON 解析失败'); } };
+  reader.readAsText(file);
+}
+
+function render(data) {
+  document.getElementById('dashboard').style.display = 'block';
+  dropZone.style.display = 'none';
+  renderSummary(data);
+  renderTimeline(data.steps);
+  renderGantt(data.steps);
+}
+
+function renderSummary(data) {
+  const dur = (data.total_duration_ms / 1000).toFixed(1);
+  document.getElementById('summary').innerHTML = `
+    <div class="card"><div class="value">${data.total_steps}</div><div class="label">总步骤</div></div>
+    <div class="card success"><div class="value">${data.success}</div><div class="label">成功</div></div>
+    <div class="card fail"><div class="value">${data.failed}</div><div class="label">失败</div></div>
+    <div class="card"><div class="value">${data.retried}</div><div class="label">重试</div></div>
+    <div class="card duration"><div class="value">${dur}s</div><div class="label">总耗时</div></div>
+    <div class="card"><div class="value">${data.total_tokens}</div><div class="label">Tokens</div></div>
+  `;
+}
+
+function renderTimeline(steps) {
+  const maxDur = Math.max(...steps.map(s => s.duration_ms));
+  document.getElementById('timeline').innerHTML = steps.map((s, i) => `
+    <div class="step ${s.status}">
+      <div class="step-header">
+        <span class="step-num">#${i + 1}</span>
+        <span class="step-role ${s.agent_role}">${s.agent_role}</span>
+        <span class="step-action">${truncate(s.action, 80)}</span>
+        <span class="step-duration">${(s.duration_ms / 1000).toFixed(1)}s</span>
+      </div>
+      ${s.output_summary ? `<div class="step-output">${truncate(s.output_summary, 150)}</div>` : ''}
+      <div class="step-bar"><div class="step-bar-fill" style="width:${(s.duration_ms / maxDur * 100).toFixed(1)}%"></div></div>
+    </div>
+  `).join('');
+}
+
+function renderGantt(steps) {
+  if (!steps.length) return;
+  const minStart = Math.min(...steps.map(s => s.start_time));
+  const maxEnd = Math.max(...steps.map(s => s.end_time));
+  const totalSpan = maxEnd - minStart;
+  document.getElementById('gantt').innerHTML = `
+    <h2>甘特图</h2>
+    ${steps.map((s, i) => {
+      const left = ((s.start_time - minStart) / totalSpan * 100).toFixed(2);
+      const width = ((s.duration_ms / 1000) / totalSpan * 100).toFixed(2);
+      return `<div class="gantt-row">
+        <div class="gantt-label">${s.agent_role} #${i+1}</div>
+        <div class="gantt-track">
+          <div class="gantt-bar ${s.agent_role}" style="left:${left}%;width:${width}%">${(s.duration_ms/1000).toFixed(1)}s</div>
+        </div>
+      </div>`;
+    }).join('')}
+  `;
+}
+
+function truncate(str, n) { return str && str.length > n ? str.slice(0, n) + '...' : (str || ''); }
+</script>
+</body>
+</html>
