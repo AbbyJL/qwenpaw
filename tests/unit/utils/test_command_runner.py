@@ -711,6 +711,26 @@ def test_is_pid_running_uses_tasklist_on_windows(
     assert command_runner._is_pid_running(4321, "nt") is True
 
 
+def test_is_pid_running_does_not_match_pid_substrings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        command_runner.subprocess,
+        "check_output",
+        lambda *args, **kwargs: (
+            "Image Name                     PID Session Name        "
+            "Session#    Mem Usage\n"
+            "========================= ======== ================ "
+            "========== ============\n"
+            "demo.exe                        12 Console        "
+            "         1     12,000 K\n"
+        ),
+    )
+
+    assert command_runner._is_pid_running(12, "nt") is True
+    assert command_runner._is_pid_running(2, "nt") is False
+
+
 def test_is_pid_running_uses_os_kill_on_posix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

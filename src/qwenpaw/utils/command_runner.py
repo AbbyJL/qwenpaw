@@ -597,7 +597,18 @@ def _is_pid_running(
             )
         except (subprocess.CalledProcessError, FileNotFoundError):
             return False
-        return str(pid) in output
+
+        pid_text = str(pid)
+        for line in output.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("="):
+                continue
+            columns = stripped.split()
+            if len(columns) < 2 or not columns[1].isdigit():
+                continue
+            if columns[1] == pid_text:
+                return True
+        return False
 
     try:
         os.kill(pid, 0)
